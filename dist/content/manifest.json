@@ -1,6 +1,8 @@
 {
   "lessons": [
     "lessons/demo-nfr.json",
-    "lessons/demo-integrations.json"
+    "lessons/demo-integrations.json",
+    "lessons/module_1.json",
+    "lessons/module_2.json"
   ]
 }
