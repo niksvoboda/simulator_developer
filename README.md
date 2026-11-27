@@ -29,6 +29,7 @@ public/content/
 scripts/
   compare-init.cjs        сверка исходников с код-блоками из _pormpts/init.md
   compare-content.cjs     сверка демо-контента с примерами из _pormpts/init.md
+  export-md.cjs           выгрузка проекта в один md-файл: дерево + содержимое файлов
 ```
 
 ## Как добавить урок
@@ -77,4 +78,7 @@ scripts/
 ```bash
 node scripts/compare-init.cjs      # исходники против _pormpts/init.md
 node scripts/compare-content.cjs   # демо-контент против примеров в _pormpts/init.md
+node scripts/export-md.cjs         # project-content.md: дерево + содержимое всех файлов
 ```
+
+`export-md.cjs` пропускает `node_modules`, `dist`, `.git`, бинарные файлы и файлы больше 512 КБ (лимит меняется флагом `--max-bytes`). Дополнительные параметры: `--out=file.md`, `--root=путь`, `--ignore=tmp,build`.

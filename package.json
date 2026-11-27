@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "export:md": "node scripts/export-md.cjs"
   },
   "devDependencies": {
     "vite": "^7.1.0"

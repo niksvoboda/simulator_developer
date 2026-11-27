@@ -153,3 +153,8 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Выгрузка проекта (scripts/export-md.cjs)
+project-content.md
+*.md
+
