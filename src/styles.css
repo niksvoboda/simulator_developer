@@ -143,3 +143,26 @@ code { background: var(--panel2); padding: 1px 5px; border-radius: 5px; font-siz
 .warnbox summary { cursor: pointer; color: var(--muted); }
 .warnbox ul { padding-left: 18px; color: var(--muted); }
 
+/* тело карточки: читаемый блок материала */
+.card-body {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 18px;
+  margin: 14px 0;
+  font-size: 16px;
+  line-height: 1.62;
+}
+.card-body .md p:first-child { margin-top: 0; }
+.card-body .md h4 { font-size: 15px; margin: 16px 0 6px; color: var(--acc); }
+.card-body .md ul { padding-left: 20px; }
+.card-body .points {
+  background: var(--panel2);
+  border-left: 2px solid var(--acc);
+  border-radius: 8px;
+  padding: 10px 12px 10px 26px;
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+

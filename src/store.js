@@ -6,6 +6,7 @@ const DEFAULT_CONFIG = {
   path: 'content',
   useLocal: true,     // сначала пробовать ./content рядом с приложением
   quizSize: 6,
+  perCard: 1,         // вопросов на карточку в режиме «только тесты»; 0 = все
 };
 
 function blank() {

@@ -6,49 +6,64 @@ const join = (base, path) => `${base.replace(/\/+$/, '')}/${String(path).replace
 function asOption(o) {
   if (typeof o === 'string') return { text: o.trim(), why: '' };
   if (o && typeof o === 'object') {
-    return { text: String(o.text ?? o.value ?? '').trim(), why: String(o.why ?? o.explanation ?? '').trim() };
+    return {
+      text: String(o.text ?? o.value ?? o.label ?? '').trim(),
+      why: String(o.why ?? o.explanation ?? o.comment ?? '').trim(),
+    };
   }
   return { text: '', why: '' };
 }
 
+function normQuestion(raw, i) {
+  const q = raw || {};
+  const text = String(q.question ?? q.text ?? q.prompt ?? q.title ?? '').trim();
+  const correct = (q.correct ?? q.right ?? q.answers ?? []).map(asOption).filter((o) => o.text);
+  const incorrect = (q.incorrect ?? q.wrong ?? q.distractors ?? []).map(asOption).filter((o) => o.text);
+  if (!text || !correct.length || !incorrect.length) return null;
+  return {
+    id: String(q.id || `q${i + 1}`),
+    text,
+    correct,
+    incorrect,
+    show: Number(q.show) || 0,
+  };
+}
+
 function normCard(raw, i) {
   const c = raw || {};
-  const front = String(c.front ?? c.question ?? c.prompt ?? '').trim();
-  if (!front) throw new Error(`карточка #${i + 1}: пустое поле front`);
+
+  // Новое поле: тело карточки — то, что читаешь и запоминаешь.
+  const explicitBody = String(c.body ?? c.text ?? c.content ?? c.info ?? c.material ?? '').trim();
+
+  // Старый формат: answer был эталоном, front — вопросом. Оставляем читаемым.
+  const legacyAnswer = String(c.answer ?? c.modelAnswer ?? '').trim();
+  const legacyFront = String(c.front ?? c.question ?? c.prompt ?? '').trim();
+
+  const body = explicitBody || legacyAnswer || legacyFront;
+  if (!body) throw new Error(`карточка #${i + 1}: пустое поле body`);
 
   const points = (c.points ?? c.mustHavePoints ?? []).map((s) => String(s).trim()).filter(Boolean);
-  const answer = String(c.answer ?? c.modelAnswer ?? '').trim();
 
-  let q = c.quiz ?? null;
-  if (!q && Array.isArray(c.options)) {
-    q = {
-      correct: c.options.filter((o) => o && o.correct).map(asOption),
-      incorrect: c.options.filter((o) => o && !o.correct).map(asOption),
-    };
+  // Пул вопросов: массив, одиночный объект, старый quiz или legacy options[]
+  let rawQ = c.questions ?? c.quizzes ?? c.tests ?? c.quiz;
+  if (!rawQ && Array.isArray(c.options)) {
+    rawQ = [{
+      question: legacyFront,
+      correct: c.options.filter((o) => o && o.correct),
+      incorrect: c.options.filter((o) => o && !o.correct),
+    }];
   }
-
-  let quiz = null;
-  if (q) {
-    const correct = (q.correct ?? []).map(asOption).filter((o) => o.text);
-    const incorrect = (q.incorrect ?? []).map(asOption).filter((o) => o.text);
-    if (correct.length && incorrect.length) {
-      quiz = {
-        question: String(q.question ?? '').trim(),
-        correct,
-        incorrect,
-        show: Number(q.show) || 0,
-      };
-    }
-  }
+  const list = rawQ ? (Array.isArray(rawQ) ? rawQ : [rawQ]) : [];
+  const questions = list.map(normQuestion).filter(Boolean);
 
   return {
     id: String(c.id || `c${i + 1}`).trim(),
-    title: String(c.title || '').trim(),
-    front,
+    title: String(c.title || legacyFront || body.split('\n')[0]).slice(0, 90).trim(),
+    body,
     points,
-    answer,
     sourceTimestamp: Number(c.sourceTimestamp) || 0,
-    quiz,
+    questions,
+    legacy: !explicitBody,
   };
 }
 
@@ -78,21 +93,22 @@ export function normaliseLesson(raw, sourceLabel = '') {
   };
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url, { cache: 'no-store' });
+async function fetchJson(url, cacheBust) {
+  const u = cacheBust ? `${url}${url.includes('?') ? '&' : '?'}_=${Date.now()}` : url;
+  const res = await fetch(u, { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 
 async function loadFromBase(base, warnings) {
-  const manifest = await fetchJson(join(base, 'manifest.json'));
+  const manifest = await fetchJson(join(base, 'manifest.json'), true);
   const files = manifest.lessons || manifest.files || [];
   if (!Array.isArray(files) || !files.length) throw new Error('manifest.json пуст');
 
   const lessons = [];
   for (const f of files) {
     try {
-      lessons.push(normaliseLesson(await fetchJson(join(base, f)), join(base, f)));
+      lessons.push(normaliseLesson(await fetchJson(join(base, f), true), join(base, f)));
     } catch (e) {
       warnings.push(`${f}: ${e.message}`);
     }

@@ -1,11 +1,11 @@
-﻿import './styles.css';
+import './styles.css';
 import { state, flush, addRun, lessonRuns, exportAll, importAll, clearRuns } from './store.js';
 import { loadLessons, normaliseLesson } from './content.js';
 import { shuffle, buildQuestion, scoreSelection } from './quiz.js';
 import { now as clockNow, fmtDur } from './clock.js';
 
 const root = document.getElementById('app');
-const view = { lessons: [], warnings: [], error: '', loading: true, loadedAt: 0 };
+const view = { lessons: [], warnings: [], error: '', loadedAt: 0 };
 let booted = false;
 let ticker = 0;
 
@@ -19,21 +19,20 @@ function md(src) {
   const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+?)`/g, '<code>$1</code>');
   const out = [];
   let list = null;
+  const closeList = () => {
+    if (list) { out.push(`<ul>${list.join('')}</ul>`); list = null; }
+  };
   for (const raw of String(src).split(/\r?\n/)) {
     const line = esc(raw);
+    if (!line.trim()) { closeList(); continue; }
     const li = /^\s*[-*•]\s+(.*)$/.exec(line);
-    if (li) {
-      (list ||= []).push(`<li>${inline(li[1])}</li>`);
-      continue;
-    }
-    if (list) {
-      out.push(`<ul>${list.join('')}</ul>`);
-      list = null;
-    }
-    if (!line.trim()) continue;
+    if (li) { (list ||= []).push(`<li>${inline(li[1])}</li>`); continue; }
+    closeList();
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (h) { out.push(`<h4>${inline(h[2])}</h4>`); continue; }
     out.push(`<p>${inline(line)}</p>`);
   }
-  if (list) out.push(`<ul>${list.join('')}</ul>`);
+  closeList();
   return out.join('');
 }
 
@@ -53,7 +52,6 @@ const ytLink = (url, ts) => {
 };
 
 const topbar = (label, href) => `<div class="topbar"><a class="btn ghost sm" href="${href}">${label}</a></div>`;
-
 
 /* --------------------------------- router -------------------------------- */
 
@@ -91,6 +89,11 @@ function route() {
 
 const splash = (msg) => { root.innerHTML = `<div class="splash">${esc(msg)}</div>`; };
 
+/** Вопрос годится для теста, если из его пула собирается хотя бы 4 варианта. */
+const poolOk = (q) => q.correct.length + q.incorrect.length >= 4;
+/** Сколько вопросов урока реально дадут тест. */
+const readyCount = (l) => l.cards.reduce((n, c) => n + c.questions.filter(poolOk).length, 0);
+
 function homeView() {
   const totalCards = view.lessons.reduce((n, l) => n + l.cards.length, 0);
   root.innerHTML = `
@@ -123,11 +126,11 @@ function homeView() {
 function lessonRow(l) {
   const runs = lessonRuns(l.id);
   const last = runs[runs.length - 1];
-  const quizCount = l.cards.filter((c) => c.quiz).length;
+  const q = readyCount(l);
   return `
     <li><a class="lesson" href="#/lesson/${encodeURIComponent(l.id)}">
       <div class="l-title"><b>${esc(l.title)}</b>${l.source === 'local' ? '<span class="badge">локальный</span>' : ''}</div>
-      <div class="l-meta">${l.cards.length} карточек · с тестом: ${quizCount}</div>
+      <div class="l-meta">${l.cards.length} карточек · ${q} тестов</div>
       ${last ? `<div class="l-meta">был: ${modeName(last.mode)}${last.scorePct != null ? ` · ${last.scorePct}%` : ''} · ${fmtDate(last.endedAt)}</div>` : ''}
       ${runs.length > 1 ? `<div class="l-meta dim">прохождений: ${runs.length}</div>` : ''}
     </a></li>`;
@@ -137,25 +140,27 @@ function lessonRow(l) {
 
 function lessonView(l) {
   const runs = lessonRuns(l.id).slice().reverse();
-  const hasQuiz = l.cards.some((c) => c.quiz || c.points.length >= 2);
+  const withQ = l.cards.filter((c) => c.questions.length).length;
+  const ready = readyCount(l);
+  const noTests = ready === 0;
   const base = `#/lesson/${encodeURIComponent(l.id)}`;
 
   const modeBlock = (mode, title, sub) =>
-    hasQuiz
-      ? `<a class="mode" href="${base}/${mode}"><b>${title}</b><span>${sub}</span></a>`
-      : `<div class="mode disabled"><b>${title}</b><span>нужны варианты ответов в JSON</span></div>`;
+    noTests && mode !== 'read'
+      ? `<div class="mode disabled"><b>${title}</b><span>у карточек нет тестов</span></div>`
+      : `<a class="mode" href="${base}/${mode}"><b>${title}</b><span>${sub}</span></a>`;
 
   root.innerHTML = `
     ${topbar('← все уроки', '#/')}
     <h2 class="lesson-title">${esc(l.title)}</h2>
-    <div class="l-meta">${l.cards.length} карточек${l.topic ? ` · ${esc(l.topic)}` : ''}</div>
+    <div class="l-meta">${l.cards.length} карточек · ${ready} тестов · с тестами: ${withQ}</div>
     ${l.sourceUrl ? `<a class="src" href="${esc(l.sourceUrl)}" target="_blank" rel="noopener">источник ↗</a>` : ''}
     ${l.description ? `<p class="dim small">${esc(l.description)}</p>` : ''}
 
     <div class="modes">
-      ${modeBlock('read', 'Чтение', 'пролистать карточки, ничего не отвечая')}
-      ${modeBlock('rt', 'Читать → тест', 'карточка, потом вопросы по ней')}
-      ${modeBlock('test', 'Только тесты', 'без чтения, карточки вперемешку')}
+      ${modeBlock('read', 'Чтение', 'прочитать материал подряд')}
+      ${modeBlock('rt', 'Читать → тест', 'карточка, затем случайный вопрос по ней')}
+      ${modeBlock('test', 'Только тесты', 'вопросы вперемешку, без чтения')}
     </div>
 
     ${runs.length ? `<h3>история</h3><ul class="runs">${runs.slice(0, 12).map((r) => runRow(r)).join('')}</ul>` : ''}
@@ -165,29 +170,50 @@ function lessonView(l) {
 /* -------------------------------- session -------------------------------- */
 
 function runSession(lesson, mode) {
-  const pool = lesson.cards.filter((c) => c.quiz || c.points.length >= 2);
-  const order = mode === 'test' ? shuffle(pool) : lesson.cards;
+  let order;
+
+  if (mode === 'test') {
+    const per = Number(state.config.perCard);
+    const take = per > 0 ? per : Infinity;
+    const items = [];
+    for (const card of lesson.cards) {
+      const usable = card.questions.filter(poolOk);
+      if (!usable.length) continue;
+      for (const q of shuffle(usable).slice(0, take)) items.push({ card, question: q });
+    }
+    order = shuffle(items);
+  } else {
+    order = lesson.cards.map((card) => ({ card, question: null }));
+  }
+
   if (!order.length) return lessonView(lesson);
 
   const s = {
     lesson, mode, order, i: 0,
     startedAt: new Date().toISOString(),
     t0: clockNow(), cardT0: clockNow(),
-    results: [], phase: 'read', revealed: false, q: null, picked: [], answered: false,
+    results: [], phase: 'read', q: null, picked: [], answered: false,
   };
   step(s);
 }
 
 function step(s) {
   if (s.i >= s.order.length) return finish(s);
+  const item = s.order[s.i];
+
   s.cardT0 = clockNow();
   s.picked = [];
   s.answered = false;
-  s.revealed = false;
   s.q = null;
   s.phase = s.mode === 'test' ? 'quiz' : 'read';
-  if (s.phase === 'quiz') s.q = buildQuestion(s.order[s.i], s.lesson.cards, state.config.quizSize);
-  if (s.phase === 'quiz' && !s.q) s.phase = 'read';
+
+  if (s.phase === 'quiz') {
+    s.q = buildQuestion(item.question, state.config.quizSize);
+    if (!s.q) {       // у вопроса слишком маленький пул — пропускаем
+      s.i += 1;
+      return step(s);
+    }
+  }
   draw(s);
 }
 
@@ -207,7 +233,7 @@ function draw(s) {
     <div id="body"></div>
   `;
 
-  const dirty = () => s.i > 0 || s.results.length > 0 || s.revealed || s.answered;
+  const dirty = () => s.i > 0 || s.results.length > 0 || s.answered;
   root.querySelector('[data-exit]').addEventListener('click', (e) => {
     if (dirty() && !confirm('Выйти? Текущий заход не сохранится.')) e.preventDefault();
   });
@@ -223,49 +249,48 @@ function draw(s) {
 }
 
 function drawBody(s) {
-  const card = s.order[s.i];
+  const item = s.order[s.i];
   const body = document.getElementById('body');
   if (!body) return;
-  body.innerHTML = s.phase === 'quiz' ? quizMarkup(s, card) : readMarkup(s, card);
-  if (s.phase === 'quiz') wireQuiz(s, card);
-  else wireRead(s, card);
+  body.innerHTML = s.phase === 'quiz' ? quizMarkup(s) : readMarkup(s, item);
+  if (s.phase === 'quiz') wireQuiz(s, item);
+  else wireRead(s, item);
 }
 
-function readMarkup(s, card) {
+/* --- чтение: карточка = информационный блок --- */
+
+function readMarkup(s, item) {
+  const card = item.card;
   const src = ytLink(s.lesson.sourceUrl, card.sourceTimestamp);
   const last = s.i === s.order.length - 1;
+  const hasQ = card.questions.some(poolOk);
+  const nextLabel = s.mode === 'rt' && hasQ ? 'К тесту' : last ? 'Завершить' : 'Дальше';
+
   return `
-    <div class="card-front">
+    <div class="card-body">
       ${card.title ? `<div class="kicker">${esc(card.title)}</div>` : ''}
-      <div class="front">${esc(card.front)}</div>
+      ${card.points.length
+        ? `<ul class="points">${card.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`
+        : ''}
+      <div class="md">${md(card.body)}</div>
+      ${src ? `<a class="src" href="${esc(src)}" target="_blank" rel="noopener">смотреть момент ↗</a>` : ''}
     </div>
 
-    ${s.revealed
-      ? `<div class="card-answer">
-          ${card.points.length ? `<ol class="points">${card.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ol>` : ''}
-          ${card.answer ? `<div class="md">${md(card.answer)}</div>` : ''}
-          ${src ? `<a class="src" href="${esc(src)}" target="_blank" rel="noopener">смотреть момент ↗</a>` : ''}
-        </div>`
-      : ''}
-
     <div class="actions">
-      ${s.revealed
-        ? `<button class="btn primary" id="next">${s.mode === 'rt' && card.quiz ? 'К тесту' : last ? 'Завершить' : 'Дальше'}</button>`
-        : `<button class="btn primary" id="reveal">Вспомнил и проверил</button>`}
+      <button class="btn primary" id="next">${nextLabel}</button>
     </div>`;
 }
 
-function wireRead(s, card) {
-  const reveal = document.getElementById('reveal');
-  if (reveal) {
-    reveal.addEventListener('click', () => { s.revealed = true; drawBody(s); });
-    return;
-  }
+function wireRead(s, item) {
+  const card = item.card;
   const next = document.getElementById('next');
   if (!next) return;
+
   next.addEventListener('click', () => {
-    if (s.mode === 'rt' && card.quiz) {
-      const q = buildQuestion(card, s.lesson.cards, state.config.quizSize);
+    if (s.mode === 'rt' && card.questions.length) {
+      // берём случайный вопрос, из пула которого реально собирается тест
+      const pool = shuffle(card.questions.filter(poolOk));
+      const q = pool.length ? buildQuestion(pool[0], state.config.quizSize) : null;
       if (q) {
         s.q = q;
         s.phase = 'quiz';
@@ -275,15 +300,16 @@ function wireRead(s, card) {
       }
     }
     if (s.mode === 'read') {
-      s.results.push({ cardId: card.id, front: card.front.slice(0, 180), ms: clockNow() - s.cardT0, ok: null });
+      s.results.push({ cardId: card.id, title: card.title, ms: clockNow() - s.cardT0, ok: null });
     }
     s.i += 1;
     step(s);
   });
 }
 
+/* --- тест --- */
 
-function quizMarkup(s, card) {
+function quizMarkup(s) {
   const q = s.q;
   const picked = new Set(s.picked);
   const items = q.options.map((o, idx) => {
@@ -311,8 +337,8 @@ function quizMarkup(s, card) {
   const last = s.i === s.order.length - 1;
   return `
     <div class="card-front">
-      ${q.auto ? '<div class="badge warn">варианты собраны автоматически</div>' : ''}
-      <div class="front">${esc(q.question)}</div>
+      <div class="kicker">тест</div>
+      <div class="front">${esc(q.text)}</div>
     </div>
     <ul class="opts">${items}</ul>
     ${summary}
@@ -323,7 +349,8 @@ function quizMarkup(s, card) {
     </div>`;
 }
 
-function wireQuiz(s, card) {
+function wireQuiz(s, item) {
+  const card = item.card;
   root.querySelectorAll('[data-opt]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const i = Number(btn.dataset.opt);
@@ -341,7 +368,9 @@ function wireQuiz(s, card) {
       s.answered = true;
       s.results.push({
         cardId: card.id,
-        front: card.front.slice(0, 180),
+        questionId: s.q.id,
+        title: card.title,
+        question: s.q.text,
         ms: clockNow() - s.cardT0,
         ok: r.ok,
         hits: r.hits,
@@ -357,7 +386,6 @@ function wireQuiz(s, card) {
   const next = document.getElementById('next');
   if (next) next.addEventListener('click', () => { s.i += 1; step(s); });
 }
-
 
 /* --------------------------------- finish -------------------------------- */
 
@@ -390,7 +418,7 @@ function finish(s) {
     ${topbar('← к уроку', base)}
     <div class="finish">
       <div class="big">${scorePct != null ? scorePct + '%' : '✓'}</div>
-      <div class="dim">${fmtDur(dur)} · ${s.results.length} карточек${max ? ` · ${hits} из ${max} попаданий` : ''}</div>
+      <div class="dim">${fmtDur(dur)} · ${s.results.length} ${scored ? 'вопросов' : 'карточек'}${max ? ` · ${hits} из ${max} попаданий` : ''}</div>
     </div>
     <div class="actions row">
       <button class="btn" id="again">ещё раз</button>
@@ -402,7 +430,7 @@ function finish(s) {
   window.scrollTo(0, 0);
 }
 
-/* -------------------------------- results -------------------------------- */
+/* --------------------------------- results ------------------------------- */
 
 function runRowInner(r) {
   const scored = r.scorePct != null;
@@ -415,7 +443,7 @@ function runRowInner(r) {
         <span class="run-meta">${fmtDate(r.endedAt)} · ${fmtDur(r.durationMs)}</span>
       </summary>
       <div class="run-body">
-        <div class="run-meta">${esc(r.lessonTitle)} · карточек верно: ${r.correctCards}/${r.answered}</div>
+        <div class="run-meta">${esc(r.lessonTitle)} · ${scored ? `верно: ${r.correctCards}/${r.answered}` : `карточек: ${r.answered}`}</div>
         <ol class="cards">${(r.cards || []).map(cardResult).join('')}</ol>
       </div>
     </details>`;
@@ -426,9 +454,11 @@ const runRow = (r) => `<li class="run">${runRowInner(r)}</li>`;
 function cardResult(c) {
   const icon = c.ok == null ? '·' : c.ok ? '✓' : '✗';
   const cls = c.ok == null ? '' : c.ok ? 'ok' : 'bad';
+  const head = c.question || c.title || c.front || '—';
   return `
     <li class="${cls}">
-      <div class="cr-head"><b>${icon}</b> ${esc(c.front)}</div>
+      <div class="cr-head"><b>${icon}</b> ${esc(head)}</div>
+      ${c.title && c.question ? `<div class="run-meta">${esc(c.title)}</div>` : ''}
       <div class="run-meta">${c.max != null ? `попаданий ${c.hits}/${c.max} · ` : ''}${fmtDur(c.ms)}</div>
       ${(c.missed || []).length ? `<div class="small"><span class="tag warn">пропустил</span> ${c.missed.map(esc).join('; ')}</div>` : ''}
       ${(c.picked || []).length ? `<div class="small"><span class="tag bad">выбрал зря</span> ${c.picked.map(esc).join('; ')}</div>` : ''}
@@ -440,8 +470,8 @@ function weakCards() {
   for (const r of state.runs) {
     for (const c of r.cards || []) {
       if (c.max == null) continue;
-      const key = `${r.lessonId}/${c.cardId}`;
-      const e = map.get(key) || { front: c.front, n: 0, bad: 0 };
+      const key = `${r.lessonId}/${c.questionId || c.cardId}`;
+      const e = map.get(key) || { label: c.question || c.title || c.front || '—', n: 0, bad: 0 };
       e.n += 1;
       if (!c.ok) e.bad += 1;
       map.set(key, e);
@@ -472,7 +502,7 @@ function resultsView() {
     ${weak.length
       ? `<details class="warnbox" open>
           <summary>слабые места</summary>
-          <ul class="cards">${weak.map((w) => `<li class="bad"><div class="cr-head">${esc(w.front)}</div>
+          <ul class="cards">${weak.map((w) => `<li class="bad"><div class="cr-head">${esc(w.label)}</div>
             <div class="run-meta">провалено ${w.bad} из ${w.n}</div></li>`).join('')}</ul>
         </details>`
       : ''}
@@ -482,7 +512,6 @@ function resultsView() {
       : `<div class="empty">Пока пусто — пройди любой урок.</div>`}
   `;
 }
-
 
 /* -------------------------------- settings ------------------------------- */
 
@@ -501,7 +530,10 @@ function settingsView() {
         <label>папка<input name="path" value="${esc(c.path)}"></label>
       </div>
       <label class="check"><input type="checkbox" name="useLocal" ${c.useLocal ? 'checked' : ''}> сначала искать ./content рядом с приложением</label>
-      <label>вариантов в тесте<input name="quizSize" type="number" min="4" max="10" value="${esc(c.quizSize)}"></label>
+      <div class="row2">
+        <label>вариантов в тесте<input name="quizSize" type="number" min="4" max="10" value="${esc(c.quizSize)}"></label>
+        <label>вопросов на карточку (0 = все)<input name="perCard" type="number" min="0" max="10" value="${esc(c.perCard)}"></label>
+      </div>
       <button class="btn primary" type="submit">Сохранить и перезагрузить</button>
     </form>
 
@@ -528,6 +560,7 @@ function settingsView() {
       path: String(f.get('path') || 'content').trim() || 'content',
       useLocal: f.get('useLocal') === 'on',
       quizSize: Math.min(10, Math.max(4, Number(f.get('quizSize')) || 6)),
+      perCard: Math.min(10, Math.max(0, Number(f.get('perCard')) || 0)),
     };
     flush();
     await refreshContent();
@@ -583,7 +616,6 @@ function settingsView() {
 /* ---------------------------------- boot --------------------------------- */
 
 async function refreshContent() {
-  view.loading = true;
   try {
     const { lessons, warnings } = await loadLessons(state.config);
     view.lessons = lessons;
@@ -594,7 +626,6 @@ async function refreshContent() {
     view.lessons = view.lessons || [];
     view.error = e.message || String(e);
   }
-  view.loading = false;
 }
 
 (async function boot() {
@@ -606,3 +637,8 @@ async function refreshContent() {
   route();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
+
+
+
+
+

@@ -1,4 +1,4 @@
-/** Сборка теста из пула и подсчёт результата. Чистые функции. */
+/** Сборка теста из пула вариантов одного вопроса и строгий скоринг. */
 
 export function shuffle(arr) {
   const a = arr.slice();
@@ -13,49 +13,29 @@ const sample = (arr, n) => shuffle(arr).slice(0, Math.max(0, Math.min(n, arr.len
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
- * Возвращает { question, options:[{text, correct, why}], auto, correctCount } или null.
- * Пул 5 верных + 5 неверных, показываем 6–7, из них 3–4 верных.
+ * question: { id, text, correct: [{text,why}], incorrect: [{text,why}], show }
+ * Берём 6–7 вариантов из пула, из них 3–4 верных, порядок каждый раз новый.
  */
-export function buildQuestion(card, allCards = [], defaultSize = 6) {
-  let correct = [];
-  let incorrect = [];
-  const question = (card.quiz && card.quiz.question) || card.front;
-  let auto = false;
+export function buildQuestion(question, defaultSize = 6) {
+  if (!question || !question.correct?.length || !question.incorrect?.length) return null;
 
-  if (card.quiz) {
-    correct = card.quiz.correct.map((o) => ({ text: o.text, why: o.why || '', correct: true }));
-    incorrect = card.quiz.incorrect.map((o) => ({ text: o.text, why: o.why || '', correct: false }));
-  } else {
-    const pts = (card.points || []).slice(0, 4);
-    if (pts.length < 2) return null;
-    const pool = [];
-    for (const c of allCards) {
-      if (c.id === card.id) continue;
-      for (const p of c.points || []) if (!pts.includes(p)) pool.push(p);
-    }
-    const uniq = [...new Set(pool)];
-    if (uniq.length < 2) return null;
-    correct = pts.map((text) => ({ text, why: '', correct: true }));
-    incorrect = sample(uniq, 4).map((text) => ({ text, why: '', correct: false }));
-    auto = true;
-  }
+  const correct = question.correct.map((o) => ({ text: o.text, why: o.why || '', correct: true }));
+  const incorrect = question.incorrect.map((o) => ({ text: o.text, why: o.why || '', correct: false }));
 
-  if (!correct.length || !incorrect.length) return null;
-
-  const size = (card.quiz && card.quiz.show) || defaultSize || 6;
+  const size = question.show || defaultSize || 6;
   const total = Math.min(size + (Math.random() < 0.5 ? 1 : 0), correct.length + incorrect.length);
   const ratio = correct.length / (correct.length + incorrect.length);
 
-  // jitter, чтобы иногда было 3 верных, иногда 4 — защита от заучивания набора
+  // jitter: иногда 3 верных, иногда 4 — чтобы нельзя было заучить «правильных всегда 3»
   const nc = clamp(Math.round(total * ratio + (Math.random() * 0.6 - 0.3)), 1, Math.min(correct.length, total - 1));
   const nw = Math.min(total - nc, incorrect.length);
 
   if (nc + nw < 4) return null;
 
   return {
-    question,
+    id: question.id,
+    text: question.text,
     options: shuffle([...sample(correct, nc), ...sample(incorrect, nw)]),
-    auto,
     correctCount: nc,
   };
 }
